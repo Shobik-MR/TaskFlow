@@ -1,17 +1,18 @@
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from apscheduler.jobstores.memory import MemoryJobStore
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
+from apscheduler.jobstores.memory import MemoryJobStore
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.cron import CronTrigger
 
-from config import TIMEZONE, REMINDERS_START_DATE
+from config import TIMEZONE
 from notification import show_notification
 
 timezone = ZoneInfo(TIMEZONE)
 
-# Store scheduled jobs permanently in a local SQLite database.
 jobstores = {
     "default": SQLAlchemyJobStore(url="sqlite:///taskflow_jobs.sqlite"),
     "memory": MemoryJobStore()
@@ -33,6 +34,10 @@ def send_task_reminder(task):
     )
 
 
+def send_daily_reminder(task):
+    send_task_reminder(task)
+
+
 def schedule_task(task):
     task_id = str(task["_id"])
     job_id = f"task_{task_id}"
@@ -42,16 +47,9 @@ def schedule_task(task):
     )
 
     local_time = scheduled_at.astimezone(timezone)
+    now = datetime.now(timezone)
 
-    start_date = date.fromisoformat(REMINDERS_START_DATE)
-
-    start_datetime = datetime.combine(
-        start_date,
-        time.min,
-        tzinfo=timezone
-    )
-
-    # Do not recreate an unchanged job every minute.
+    # Avoid unnecessary rescheduling when task details are unchanged.
     existing_job = scheduler.get_job(job_id)
 
     if existing_job:
@@ -64,27 +62,59 @@ def schedule_task(task):
         ):
             return
 
-    trigger = CronTrigger(
-        hour=local_time.hour,
-        minute=local_time.minute,
-        timezone=timezone,
-        start_date=start_datetime
-    )
+    # Remove the old job before creating the replacement.
+    if existing_job:
+        scheduler.remove_job(job_id)
+
+    # First notification: exact scheduled date and time.
+    first_run = local_time
+
+    # If the scheduled time has already passed, start tomorrow.
+    if first_run <= now:
+        first_run = datetime.combine(
+            now.date() + timedelta(days=1),
+            time(
+                local_time.hour,
+                local_time.minute,
+                local_time.second
+            ),
+            tzinfo=timezone
+        )
 
     scheduler.add_job(
         send_task_reminder,
-        trigger=trigger,
+        trigger=DateTrigger(
+            run_date=first_run,
+            timezone=timezone
+        ),
         args=[task],
-        id=job_id,
+        id=f"{job_id}_first",
         replace_existing=True,
-        misfire_grace_time=None,
-        coalesce=True
+        misfire_grace_time=60
+    )
+
+    # Subsequent notifications: daily at the same local time.
+    scheduler.add_job(
+        send_daily_reminder,
+        trigger=CronTrigger(
+            hour=local_time.hour,
+            minute=local_time.minute,
+            second=local_time.second,
+            timezone=timezone,
+            start_date=first_run + timedelta(days=1)
+        ),
+        args=[task],
+        id=f"{job_id}_daily",
+        replace_existing=True,
+        misfire_grace_time=60
     )
 
     print(
         f"Scheduled: {task.get('title')} "
-        f"at {local_time.strftime('%H:%M')} every day"
+        f"at {local_time.strftime('%H:%M:%S')} every day"
     )
+
+    print(f"First notification: {first_run}")
 
 
 def sync_reminders(tasks):
@@ -92,7 +122,6 @@ def sync_reminders(tasks):
         print("Backend unavailable. Existing reminders retained.")
         return
 
-    # Include every task, even if its status is completed.
     valid_tasks = [
         task for task in tasks
         if task.get("_id") and task.get("scheduledAt")
@@ -104,13 +133,15 @@ def sync_reminders(tasks):
 
     # Remove reminders belonging to deleted tasks.
     for job in scheduler.get_jobs():
+
         if job.id.startswith("task_"):
-            task_id = job.id.removeprefix("task_")
+
+            task_id = job.id.split("_")[1]
 
             if task_id not in current_ids:
                 scheduler.remove_job(job.id)
                 print(f"Removed deleted task reminder: {task_id}")
 
-    # Add new tasks and update changed tasks.
+    # Schedule or update reminders.
     for task in valid_tasks:
         schedule_task(task)

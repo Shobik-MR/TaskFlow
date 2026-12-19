@@ -1,9 +1,36 @@
-node_modules/
-.venv/
-__pycache__/
-*.pyc
+
+# Environment variables
 .env
-taskflow_jobs.sqlite
-taskflow_jobs.sqlite-shm
-taskflow_jobs.sqlite-wal
-dist/
+.env.*
+!.env.example
+
+# Node.js
+node_modules/
+**/node_modules/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Python build
+build/
+*.spec
+
+# Desktop executable
+desktop/dist/
+
+# Local databases
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
