@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+taskflow_jobs.sqlite
+taskflow_jobs.sqlite-shm
+taskflow_jobs.sqlite-wal

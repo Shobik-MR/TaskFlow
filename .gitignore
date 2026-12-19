@@ -1,0 +1,9 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.env
+taskflow_jobs.sqlite
+taskflow_jobs.sqlite-shm
+taskflow_jobs.sqlite-wal
+dist/

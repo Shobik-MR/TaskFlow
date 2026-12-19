@@ -1,0 +1,5 @@
+requests
+python-socketio[client]
+APScheduler==3.10.4
+winotify
+SQLAlchemy
