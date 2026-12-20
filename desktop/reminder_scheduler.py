@@ -1,5 +1,5 @@
 
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -11,10 +11,22 @@ from apscheduler.triggers.cron import CronTrigger
 from config import TIMEZONE
 from notification import show_notification
 
+
+# ==========================================
+# TIMEZONE CONFIGURATION
+# ==========================================
+
 timezone = ZoneInfo(TIMEZONE)
 
+
+# ==========================================
+# SCHEDULER CONFIGURATION
+# ==========================================
+
 jobstores = {
-    "default": SQLAlchemyJobStore(url="sqlite:///taskflow_jobs.sqlite"),
+    "default": SQLAlchemyJobStore(
+        url="sqlite:///taskflow_jobs.sqlite"
+    ),
     "memory": MemoryJobStore()
 }
 
@@ -24,9 +36,16 @@ scheduler = BackgroundScheduler(
 )
 
 
+# ==========================================
+# NOTIFICATION FUNCTIONS
+# ==========================================
+
 def send_task_reminder(task):
     title = task.get("title", "Untitled Task")
-    description = task.get("description") or "You have a task to complete."
+    description = (
+        task.get("description")
+        or "You have a task to complete."
+    )
 
     show_notification(
         f"TaskFlow: {title}",
@@ -38,9 +57,16 @@ def send_daily_reminder(task):
     send_task_reminder(task)
 
 
+# ==========================================
+# SCHEDULE A TASK
+# ==========================================
+
 def schedule_task(task):
+
     task_id = str(task["_id"])
-    job_id = f"task_{task_id}"
+
+    first_job_id = f"task_{task_id}_first"
+    daily_job_id = f"task_{task_id}_daily"
 
     scheduled_at = datetime.fromisoformat(
         task["scheduledAt"].replace("Z", "+00:00")
@@ -49,11 +75,13 @@ def schedule_task(task):
     local_time = scheduled_at.astimezone(timezone)
     now = datetime.now(timezone)
 
-    # Avoid unnecessary rescheduling when task details are unchanged.
-    existing_job = scheduler.get_job(job_id)
+    # Check whether an existing daily reminder
+    # already contains the same task details.
+    existing_daily_job = scheduler.get_job(daily_job_id)
 
-    if existing_job:
-        old_task = existing_job.args[0]
+    if existing_daily_job:
+
+        old_task = existing_daily_job.args[0]
 
         if (
             old_task.get("scheduledAt") == task.get("scheduledAt")
@@ -62,15 +90,19 @@ def schedule_task(task):
         ):
             return
 
-    # Remove the old job before creating the replacement.
-    if existing_job:
-        scheduler.remove_job(job_id)
+    # Remove previous reminder jobs if task details changed.
+    for job_id in [first_job_id, daily_job_id]:
 
-    # First notification: exact scheduled date and time.
+        if scheduler.get_job(job_id):
+            scheduler.remove_job(job_id)
+
+    # Calculate the first notification time.
     first_run = local_time
 
-    # If the scheduled time has already passed, start tomorrow.
+    # If the scheduled time has passed,
+    # schedule the first notification for tomorrow.
     if first_run <= now:
+
         first_run = datetime.combine(
             now.date() + timedelta(days=1),
             time(
@@ -81,6 +113,10 @@ def schedule_task(task):
             tzinfo=timezone
         )
 
+    # --------------------------------------
+    # FIRST NOTIFICATION
+    # --------------------------------------
+
     scheduler.add_job(
         send_task_reminder,
         trigger=DateTrigger(
@@ -88,12 +124,15 @@ def schedule_task(task):
             timezone=timezone
         ),
         args=[task],
-        id=f"{job_id}_first",
+        id=first_job_id,
         replace_existing=True,
         misfire_grace_time=60
     )
 
-    # Subsequent notifications: daily at the same local time.
+    # --------------------------------------
+    # DAILY RECURRING NOTIFICATION
+    # --------------------------------------
+
     scheduler.add_job(
         send_daily_reminder,
         trigger=CronTrigger(
@@ -104,7 +143,7 @@ def schedule_task(task):
             start_date=first_run + timedelta(days=1)
         ),
         args=[task],
-        id=f"{job_id}_daily",
+        id=daily_job_id,
         replace_existing=True,
         misfire_grace_time=60
     )
@@ -117,31 +156,81 @@ def schedule_task(task):
     print(f"First notification: {first_run}")
 
 
+# ==========================================
+# SYNCHRONIZE REMINDERS WITH BACKEND
+# ==========================================
+
 def sync_reminders(tasks):
+
     if tasks is None:
         print("Backend unavailable. Existing reminders retained.")
         return
 
+    # Include both pending and completed tasks.
+    # Reminders stop only when a task is deleted.
     valid_tasks = [
-        task for task in tasks
+        task
+        for task in tasks
         if task.get("_id") and task.get("scheduledAt")
     ]
 
     current_ids = {
-        str(task["_id"]) for task in valid_tasks
+        str(task["_id"])
+        for task in valid_tasks
     }
 
-    # Remove reminders belonging to deleted tasks.
-    for job in scheduler.get_jobs():
+    # --------------------------------------
+    # REMOVE DELETED TASK REMINDERS
+    # --------------------------------------
+    # --------------------------------------
+    # REMOVE DELETED TASK REMINDERS
+    # --------------------------------------
 
-        if job.id.startswith("task_"):
+    deleted_task_ids = set()
 
-            task_id = job.id.split("_")[1]
+# Check both persistent and memory job stores.
+job_store_names = ["default", "memory"]
 
-            if task_id not in current_ids:
-                scheduler.remove_job(job.id)
-                print(f"Removed deleted task reminder: {task_id}")
+for store_name in job_store_names:
 
-    # Schedule or update reminders.
-    for task in valid_tasks:
-        schedule_task(task)
+    for job in scheduler.get_jobs(jobstore=store_name):
+
+        if not job.id.startswith("task_"):
+            continue
+
+        if job.id.endswith("_first"):
+            task_id = job.id[len("task_"):-len("_first")]
+
+        elif job.id.endswith("_daily"):
+            task_id = job.id[len("task_"):-len("_daily")]
+
+        else:
+            continue
+
+        if task_id not in current_ids:
+            deleted_task_ids.add(task_id)
+
+
+# Remove every matching job from both stores.
+for task_id in deleted_task_ids:
+
+    removed = False
+
+    for store_name in job_store_names:
+
+        for suffix in ["_first", "_daily"]:
+
+            job_id = f"task_{task_id}{suffix}"
+
+            if scheduler.get_job(
+                job_id,
+                jobstore=store_name
+            ):
+                scheduler.remove_job(
+                    job_id,
+                    jobstore=store_name
+                )
+                removed = True
+
+    if removed:
+        print(f"Removed deleted task reminder: {task_id}")

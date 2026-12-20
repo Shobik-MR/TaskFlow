@@ -1,25 +1,30 @@
 
-# Environment variables
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 
-# Node.js
+# Node.js dependencies
 node_modules/
 **/node_modules/
 
-# Python
+# Python environments and cache
 .venv/
 venv/
 __pycache__/
 *.py[cod]
 
-# Python build
+# Python build output
 build/
-*.spec
 
-# Desktop executable
+# Keep PyInstaller configuration in Git
+!desktop/TaskFlow.spec
+
+# Generated desktop executable
 desktop/dist/
+
+# Frontend build output
+frontend/dist/
 
 # Local databases
 *.sqlite
@@ -31,6 +36,8 @@ desktop/dist/
 # Logs
 *.log
 
-# OS files
+# OS and editor files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
