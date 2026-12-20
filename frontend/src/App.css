@@ -740,3 +740,63 @@ button {
         scroll-behavior: auto !important;
     }
 }
+
+/* =====================================
+   TASKFLOW 3D INTERACTIVE STAT CARDS
+===================================== */
+
+.stat-card {
+    position: relative;
+    overflow: hidden;
+
+    transform:
+        perspective(900px)
+        rotateX(var(--rotate-x, 0deg))
+        rotateY(var(--rotate-y, 0deg));
+
+    transform-style: preserve-3d;
+
+    transition:
+        transform 0.15s ease-out,
+        box-shadow 0.3s ease,
+        border-color 0.3s ease;
+
+    will-change: transform;
+
+    background:
+        radial-gradient(
+            circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+            rgba(212, 175, 55, 0.18),
+            transparent 55%
+        ),
+        rgba(24, 19, 35, 0.92);
+}
+
+.stat-card > svg {
+    transform: translateZ(30px);
+}
+
+.stat-card > p {
+    transform: translateZ(20px);
+}
+
+.stat-card > h2 {
+    transform: translateZ(45px);
+    text-shadow: 0 0 18px rgba(212, 175, 55, 0.25);
+}
+
+.stat-card:hover {
+    border-color: rgba(212, 175, 55, 0.7);
+
+    box-shadow:
+        0 15px 35px rgba(0, 0, 0, 0.4),
+        0 0 25px rgba(212, 175, 55, 0.15),
+        0 0 35px rgba(139, 92, 246, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .stat-card {
+        transition: none;
+        transform: none;
+    }
+}
