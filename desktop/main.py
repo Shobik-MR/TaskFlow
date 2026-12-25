@@ -23,11 +23,18 @@ def sync_with_backend():
 
     # Prevent simultaneous Socket.IO and periodic synchronization.
     if not sync_lock.acquire(blocking=False):
-        print("Synchronization already running. Skipping duplicate request.")
+        print(
+            "Synchronization already running. "
+            "Skipping duplicate request.",
+            flush=True
+        )
         return
 
     try:
-        print("\nSyncing tasks with TaskFlow backend...", flush=True)
+        print(
+            "\nSyncing tasks with TaskFlow backend...",
+            flush=True
+        )
 
         tasks = get_tasks()
 
@@ -38,7 +45,7 @@ def sync_with_backend():
             )
             return
 
-        # Pause scheduler job processing while its jobs are updated.
+        # Pause scheduled jobs while updating them.
         scheduler.pause()
 
         try:
@@ -48,15 +55,18 @@ def sync_with_backend():
             scheduler.resume()
 
         print(
-            f"Synchronization completed. Tasks found: {len(tasks)}",
+            f"Synchronization completed. "
+            f"Tasks found: {len(tasks)}",
             flush=True
         )
 
     except Exception:
-        logging.exception("Task synchronization failed.")
+        logging.exception(
+            "Task synchronization failed."
+        )
 
-        # Make sure the scheduler is not left paused.
-        if scheduler.running:
+        # Resume only if the scheduler is paused.
+        if scheduler.running and scheduler.state == 2:
             scheduler.resume()
 
     finally:
@@ -87,10 +97,13 @@ def main():
         coalesce=True
     )
 
-    # Real-time synchronization.
+    # Real-time synchronization through Socket.IO.
     connect_socket(sync_with_backend)
 
     print("\nTaskFlow Desktop Reminder is running.")
+    print("Upcoming alerts enabled.")
+    print("Overdue alerts enabled.")
+    print("Daily recurring reminders enabled.")
     print("Real-time synchronization enabled.")
     print("Periodic synchronization enabled.")
     print("Press Ctrl+C to stop.")
@@ -100,7 +113,10 @@ def main():
             time.sleep(1)
 
     except KeyboardInterrupt:
-        print("\nStopping TaskFlow Desktop Reminder...")
+        print(
+            "\nStopping TaskFlow Desktop Reminder...",
+            flush=True
+        )
 
     finally:
 
@@ -110,7 +126,10 @@ def main():
         if scheduler.running:
             scheduler.shutdown(wait=False)
 
-        print("TaskFlow Desktop Reminder stopped.")
+        print(
+            "TaskFlow Desktop Reminder stopped.",
+            flush=True
+        )
 
 
 if __name__ == "__main__":

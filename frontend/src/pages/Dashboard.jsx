@@ -1,8 +1,11 @@
 
+import { lazy, Suspense, useEffect, useState } from "react";
 import "../App.css";
-import { useEffect, useState } from "react";
+
 import api from "../services/api";
 import socket from "../services/socket";
+
+const Analytics = lazy(() => import("../components/Analytics"));
 
 import {
     CheckCircle2,
@@ -14,7 +17,10 @@ import {
     Pencil,
     Trash2,
     X,
-    BarChart3
+    AlertTriangle,
+    CalendarClock,
+    CheckCheck,
+    Check
 } from "lucide-react";
 
 const EMPTY_FORM = {
@@ -24,6 +30,9 @@ const EMPTY_FORM = {
     priority: "Medium",
     scheduledAt: ""
 };
+
+const NOTIFICATION_STORAGE_KEY = "taskflow_notifications";
+const UPCOMING_MINUTES = 15;
 
 // =====================================
 // ANIMATED NUMBER COUNTER
@@ -69,6 +78,17 @@ function useCountUp(target, duration = 800) {
 }
 
 // =====================================
+// NOTIFICATION DATE FORMATTER
+// =====================================
+
+function formatNotificationDate(date) {
+    return new Date(date).toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short"
+    });
+}
+
+// =====================================
 // DASHBOARD COMPONENT
 // =====================================
 
@@ -81,6 +101,207 @@ function Dashboard() {
     const [activeView, setActiveView] = useState("dashboard");
 
     const [form, setForm] = useState(EMPTY_FORM);
+
+    // =====================================
+    // NOTIFICATION STATE
+    // =====================================
+
+    const [notifications, setNotifications] = useState(() => {
+        try {
+            const saved = localStorage.getItem(
+                NOTIFICATION_STORAGE_KEY
+            );
+
+            return saved ? JSON.parse(saved) : [];
+        } catch (error) {
+            console.error(
+                "Unable to load notifications:",
+                error
+            );
+
+            return [];
+        }
+    });
+
+    const [notificationPanelOpen, setNotificationPanelOpen] =
+        useState(false);
+
+    const [currentTime, setCurrentTime] = useState(Date.now());
+
+    const unreadCount = notifications.filter(
+        notification => !notification.read
+    ).length;
+
+    // =====================================
+    // SAVE NOTIFICATIONS
+    // =====================================
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(
+                NOTIFICATION_STORAGE_KEY,
+                JSON.stringify(notifications)
+            );
+        } catch (error) {
+            console.error(
+                "Unable to save notifications:",
+                error
+            );
+        }
+    }, [notifications]);
+
+    // =====================================
+    // UPDATE CLOCK EVERY 30 SECONDS
+    // =====================================
+
+    useEffect(() => {
+        const timer = setInterval(() => {
+            setCurrentTime(Date.now());
+        }, 30000);
+
+        return () => clearInterval(timer);
+    }, []);
+
+    // =====================================
+    // GENERATE UPCOMING AND OVERDUE ALERTS
+    // =====================================
+
+    useEffect(() => {
+        if (loading) return;
+
+        const now = currentTime;
+        const upcomingWindow = UPCOMING_MINUTES * 60 * 1000;
+
+        setNotifications(previous => {
+            const pendingTasks = tasks.filter(
+                task => task.status === "pending"
+            );
+
+            const taskMap = new Map(
+                pendingTasks.map(task => [
+                    String(task._id),
+                    task
+                ])
+            );
+
+            // Keep only notifications that still match
+            // an existing pending task and its current schedule.
+
+            const retained = previous.filter(notification => {
+                const task = taskMap.get(
+                    String(notification.taskId)
+                );
+
+                if (!task) return false;
+
+                const scheduledTime = new Date(
+                    task.scheduledAt
+                ).getTime();
+
+                if (!Number.isFinite(scheduledTime)) {
+                    return false;
+                }
+
+                if (
+                    scheduledTime !==
+                    notification.scheduledTime
+                ) {
+                    return false;
+                }
+
+                if (notification.type === "upcoming") {
+                    return (
+                        now < scheduledTime &&
+                        scheduledTime - now <= upcomingWindow
+                    );
+                }
+
+                if (notification.type === "overdue") {
+                    return now >= scheduledTime;
+                }
+
+                return false;
+            });
+
+            const existingIds = new Set(
+                retained.map(notification => notification.id)
+            );
+
+            const generated = [];
+
+            pendingTasks.forEach(task => {
+                const scheduledTime = new Date(
+                    task.scheduledAt
+                ).getTime();
+
+                if (!Number.isFinite(scheduledTime)) return;
+
+                const difference = scheduledTime - now;
+
+                let type = null;
+
+                if (
+                    difference > 0 &&
+                    difference <= upcomingWindow
+                ) {
+                    type = "upcoming";
+                } else if (difference <= 0) {
+                    type = "overdue";
+                }
+
+                if (!type) return;
+
+                const notificationId = [
+                    task._id,
+                    type,
+                    scheduledTime
+                ].join(":");
+
+                if (existingIds.has(notificationId)) {
+                    return;
+                }
+
+                generated.push({
+                    id: notificationId,
+                    taskId: String(task._id),
+                    taskTitle: task.title,
+                    type,
+                    scheduledTime,
+                    createdAt: now,
+                    read: false
+                });
+
+                existingIds.add(notificationId);
+            });
+
+            return [...retained, ...generated].sort(
+                (a, b) => b.createdAt - a.createdAt
+            );
+        });
+    }, [tasks, currentTime, loading]);
+
+    // =====================================
+    // NOTIFICATION ACTIONS
+    // =====================================
+
+    const markNotificationRead = (notificationId) => {
+        setNotifications(previous =>
+            previous.map(notification =>
+                notification.id === notificationId
+                    ? { ...notification, read: true }
+                    : notification
+            )
+        );
+    };
+
+    const markAllNotificationsRead = () => {
+        setNotifications(previous =>
+            previous.map(notification => ({
+                ...notification,
+                read: true
+            }))
+        );
+    };
 
     // =====================================
     // DASHBOARD STATISTICS
@@ -134,7 +355,7 @@ function Dashboard() {
             title: "Analytics",
             subtitle: "Your productivity overview.",
             sectionTitle: "Productivity Analytics",
-            sectionSubtitle: "Detailed analytics will be available in the next stage."
+            sectionSubtitle: "Detailed productivity analytics"
         }
     };
 
@@ -153,7 +374,12 @@ function Dashboard() {
     const loadTasks = async () => {
         try {
             const response = await api.get("/tasks");
-            setTasks(response.data);
+
+            setTasks(
+                Array.isArray(response.data)
+                    ? response.data
+                    : response.data.tasks || []
+            );
         } catch (error) {
             console.error("Unable to load tasks:", error);
         } finally {
@@ -206,6 +432,7 @@ function Dashboard() {
     const navigateTo = (view) => {
         setActiveView(view);
         resetForm();
+        setNotificationPanelOpen(false);
 
         window.scrollTo({
             top: 0,
@@ -397,9 +624,7 @@ function Dashboard() {
                     TaskFlow<span>.</span>
                 </h2>
 
-                <p className="nav-label">
-                    WORKSPACE
-                </p>
+                <p className="nav-label">WORKSPACE</p>
 
                 <div
                     className={`nav-item ${activeView === "dashboard" ? "active" : ""}`}
@@ -475,11 +700,140 @@ function Dashboard() {
                 <header className="topbar">
                     <div>
                         <h1>{currentView.title}</h1>
-
                         <p>{currentView.subtitle}</p>
                     </div>
 
-                    <Bell size={22} />
+                    {/* NOTIFICATION BELL */}
+
+                    <div className="notification-wrapper">
+                        <button
+                            type="button"
+                            className={`notification-bell ${notificationPanelOpen ? "notification-active" : ""}`}
+                            onClick={() =>
+                                setNotificationPanelOpen(previous => !previous)
+                            }
+                            aria-label={`Notifications, ${unreadCount} unread`}
+                            aria-expanded={notificationPanelOpen}
+                        >
+                            <Bell size={22} />
+
+                            {unreadCount > 0 && (
+                                <span className="notification-count">
+                                    {unreadCount > 99 ? "99+" : unreadCount}
+                                </span>
+                            )}
+                        </button>
+
+                        {notificationPanelOpen && (
+                            <div className="notification-panel">
+
+                                <div className="notification-header">
+                                    <div>
+                                        <h3>Notifications</h3>
+                                        <p>
+                                            {unreadCount} unread
+                                        </p>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        className="notification-close"
+                                        onClick={() =>
+                                            setNotificationPanelOpen(false)
+                                        }
+                                        aria-label="Close notifications"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+
+                                {notifications.length > 0 && (
+                                    <button
+                                        type="button"
+                                        className="mark-all-read"
+                                        onClick={markAllNotificationsRead}
+                                    >
+                                        <CheckCheck size={15} />
+                                        Mark all as read
+                                    </button>
+                                )}
+
+                                <div className="notification-list">
+                                    {notifications.length === 0 ? (
+                                        <div className="notification-empty">
+                                            <Bell size={30} />
+                                            <p>No notifications yet</p>
+                                            <small>
+                                                Upcoming and overdue task alerts
+                                                will appear here.
+                                            </small>
+                                        </div>
+                                    ) : (
+                                        notifications.map(notification => (
+                                            <div
+                                                className={`notification-item ${notification.read ? "notification-read" : "notification-unread"}`}
+                                                key={notification.id}
+                                            >
+                                                <div className={`notification-icon ${notification.type}`}>
+                                                    {notification.type === "upcoming" ? (
+                                                        <CalendarClock size={19} />
+                                                    ) : (
+                                                        <AlertTriangle size={19} />
+                                                    )}
+                                                </div>
+
+                                                <div className="notification-content">
+                                                    <strong>
+                                                        {notification.type === "upcoming"
+                                                            ? "Upcoming task"
+                                                            : "Overdue task"}
+                                                    </strong>
+
+                                                    <p>
+                                                        {notification.taskTitle}
+                                                    </p>
+
+                                                    <small>
+                                                        Scheduled:{" "}
+                                                        {formatNotificationDate(
+                                                            notification.scheduledTime
+                                                        )}
+                                                    </small>
+
+                                                    <small>
+                                                        Alert created:{" "}
+                                                        {formatNotificationDate(
+                                                            notification.createdAt
+                                                        )}
+                                                    </small>
+                                                </div>
+
+                                                {!notification.read && (
+                                                    <button
+                                                        type="button"
+                                                        className="notification-read-button"
+                                                        onClick={() =>
+                                                            markNotificationRead(
+                                                                notification.id
+                                                            )
+                                                        }
+                                                        title="Mark as read"
+                                                        aria-label="Mark notification as read"
+                                                    >
+                                                        <Check size={16} />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+
+                                <div className="notification-footer">
+                                    Alerts are based on pending tasks.
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </header>
 
                 {/* DASHBOARD STATISTICS */}
@@ -566,21 +920,16 @@ function Dashboard() {
                     </>
                 )}
 
-                {/* ANALYTICS PLACEHOLDER */}
+                {/* ANALYTICS DASHBOARD */}
 
                 {activeView === "analytics" && (
-                    <section className="tasks-section">
-                        <div className="section-heading">
-                            <div>
-                                <h2>Analytics coming next</h2>
-                                <p>
-                                    We will build charts, productivity trends,
-                                    and completion reports in Stage 3.
-                                </p>
-                            </div>
-                            <BarChart3 size={28} />
+                    <Suspense fallback={
+                        <div className="loading">
+                            Loading Analytics...
                         </div>
-                    </section>
+                    }>
+                        <Analytics tasks={tasks} />
+                    </Suspense>
                 )}
 
                 {/* TASKS SECTION */}
@@ -760,8 +1109,6 @@ function Dashboard() {
                                                 ).toLocaleString()}
                                             </small>
                                         </div>
-
-                                        {/* TASK ACTIONS */}
 
                                         <div className="task-actions">
                                             <button

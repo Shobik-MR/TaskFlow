@@ -1,0 +1,49 @@
+
+# Git
+.git
+.gitignore
+
+# Environment variables and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Node dependencies
+node_modules
+**/node_modules
+
+# Frontend build output
+frontend/dist
+
+# Python environments
+.venv
+venv
+**/.venv
+**/venv
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+
+# Python build output
+desktop/build
+desktop/dist
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs
+*.log
+
+# IDE and OS files
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Documentation and installer
+docs
+installer
